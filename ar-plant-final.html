@@ -1,0 +1,991 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>AR Plant Growth – EduBotanica</title>
+
+<!-- Google's model-viewer handles ARCore/WebXR automatically -->
+<script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/3.4.0/model-viewer.min.js"></script>
+
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+
+  body {
+    background: #0a1a0a;
+    font-family: 'Segoe UI', sans-serif;
+    min-height: 100vh;
+    overflow-x: hidden;
+    color: #fff;
+  }
+
+  /* ── Header ── */
+  header {
+    padding: 14px 20px;
+    display: flex; align-items: center; gap: 12px;
+    background: rgba(0,0,0,.6);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid rgba(76,175,80,.2);
+    position: sticky; top: 0; z-index: 50;
+  }
+  .logo { font-size: 1.1rem; font-weight: 700; color: #a5d6a7; }
+  .logo span { color: #ffb300; }
+  .ar-badge {
+    margin-left: auto; font-size: .6rem; padding: 3px 10px;
+    border: 1px solid #4caf50; color: #4caf50; border-radius: 20px;
+    text-transform: uppercase; letter-spacing: .1em;
+  }
+
+  /* ── Stage selector ── */
+  .stage-bar {
+    display: flex; overflow-x: auto; gap: 8px;
+    padding: 14px 16px; scrollbar-width: none;
+    background: rgba(0,0,0,.4);
+  }
+  .stage-bar::-webkit-scrollbar { display:none; }
+
+  .stage-btn {
+    flex-shrink: 0;
+    padding: 8px 14px; border-radius: 20px; border: none; cursor: pointer;
+    font-size: .72rem; font-weight: 600; letter-spacing: .04em;
+    background: rgba(255,255,255,.06);
+    border: 1px solid rgba(255,255,255,.1);
+    color: rgba(255,255,255,.5);
+    transition: all .25s;
+    white-space: nowrap;
+  }
+  .stage-btn.active {
+    background: linear-gradient(135deg, #2e7d32, #66bb6a);
+    border-color: transparent; color: #fff;
+    box-shadow: 0 3px 14px rgba(76,175,80,.4);
+  }
+  .stage-btn.done { border-color: rgba(76,175,80,.4); color: #81c784; }
+
+  /* ── 3D Viewer area ── */
+  .viewer-wrap {
+    position: relative;
+    width: 100%; height: 55vw; max-height: 340px; min-height: 240px;
+    background: radial-gradient(ellipse at center, #0f2e10 0%, #050e06 100%);
+    overflow: hidden;
+  }
+
+  /* CSS-only 3D plant (no GLB needed) */
+  #plant-scene {
+    width: 100%; height: 100%;
+    display: flex; align-items: flex-end; justify-content: center;
+    padding-bottom: 28px;
+    perspective: 600px;
+  }
+
+  .plant-container {
+    display: flex; flex-direction: column; align-items: center;
+    transform-style: preserve-3d;
+    animation: gentle-sway 4s ease-in-out infinite;
+  }
+  @keyframes gentle-sway {
+    0%,100% { transform: rotateZ(0deg); }
+    33%      { transform: rotateZ(1.5deg); }
+    66%      { transform: rotateZ(-1deg); }
+  }
+
+  /* Pot */
+  .pot {
+    width: 44px; height: 32px;
+    background: linear-gradient(180deg, #a0522d, #5d3310);
+    clip-path: polygon(10% 0%, 90% 0%, 100% 100%, 0% 100%);
+    border-radius: 0 0 8px 8px;
+    position: relative; z-index: 2;
+    filter: drop-shadow(0 6px 16px rgba(0,0,0,.7));
+    flex-shrink: 0;
+  }
+  .pot::before {
+    content: '';
+    position: absolute; top: -5px; left: -5px; right: -5px; height: 7px;
+    background: #8d5524; border-radius: 4px;
+  }
+  .pot-soil {
+    width: 34px; height: 5px; border-radius: 3px;
+    background: linear-gradient(90deg, #2a1a0a, #3b2a1a, #2a1a0a);
+    margin-bottom: -1px; z-index: 3; position: relative;
+  }
+
+  /* Stem */
+  .stem {
+    width: 5px; border-radius: 3px;
+    background: linear-gradient(180deg, #81c784, #388e3c);
+    transition: height 1.2s cubic-bezier(.34,1.56,.64,1);
+    position: relative; z-index: 1;
+  }
+
+  /* Leaf pair */
+  .leaf-pair {
+    position: relative; width: 0; height: 0;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .leaf {
+    position: absolute;
+    border-radius: 60% 0 60% 0;
+    transition: width .9s ease-out, height .9s ease-out, opacity .7s;
+    opacity: 0;
+  }
+  .leaf.l { right: 2px; background: linear-gradient(135deg,#81c784,#2e7d32); transform: rotate(-35deg); border-radius: 60% 0 60% 0; }
+  .leaf.r { left:  2px; background: linear-gradient(225deg,#a5d6a7,#388e3c); transform: rotate(35deg);  border-radius: 0 60% 0 60%; }
+  .leaf.shown { opacity: 1; }
+
+  /* Top leaf */
+  .top-leaf {
+    width: 0; height: 0; border-radius: 50% 50% 30% 30%;
+    background: linear-gradient(180deg, #c8e6c9, #4caf50);
+    transition: width .9s ease-out, height .9s ease-out, opacity .7s;
+    opacity: 0; margin-bottom: -2px;
+  }
+  .top-leaf.shown { opacity: 1; }
+
+  /* Flower */
+  .flower-wrap {
+    position: relative; display: flex; align-items: center; justify-content: center;
+    width: 48px; height: 48px; opacity: 0;
+    transition: opacity 1s; margin-bottom: -4px;
+  }
+  .flower-wrap.shown { opacity: 1; }
+  .petal {
+    position: absolute; width: 12px; height: 20px;
+    background: radial-gradient(ellipse at 40% 20%, #fff9c4, #ffb300);
+    border-radius: 50%;
+    transform-origin: center bottom;
+    animation: petal-wave 3s ease-in-out infinite;
+  }
+  @keyframes petal-wave { 0%,100%{transform-origin:center bottom} }
+  .flower-center {
+    width: 14px; height: 14px; border-radius: 50%; z-index: 2;
+    background: radial-gradient(circle at 40% 40%, #fff59d, #f57f17);
+    box-shadow: 0 0 10px rgba(255,180,0,.7);
+    position: relative;
+  }
+
+  /* Seed */
+  .seed {
+    width: 12px; height: 12px;
+    background: radial-gradient(circle at 40% 35%, #d4a373, #6d4c41);
+    border-radius: 60% 40% 60% 40%;
+    transition: opacity .5s; opacity: 0;
+    position: absolute; top: -8px; z-index: 3;
+  }
+  .seed.shown { opacity: 1; }
+
+  /* Ground shadow */
+  .ground-shadow {
+    position: absolute; bottom: 16px;
+    width: 60px; height: 8px; border-radius: 50%;
+    background: rgba(0,0,0,.45);
+    filter: blur(4px);
+  }
+
+  /* Floating particles */
+  .particles { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  .particle {
+    position: absolute; border-radius: 50%;
+    animation: float-particle linear infinite;
+    opacity: 0;
+  }
+  @keyframes float-particle {
+    0%   { opacity:0; transform: translateY(0) scale(1); }
+    15%  { opacity: .8; }
+    85%  { opacity: .5; }
+    100% { opacity:0; transform: translateY(-180px) scale(.5); }
+  }
+
+  /* Sun */
+  .sun {
+    position: absolute; top: 12%; right: 12%;
+    width: 48px; height: 48px; border-radius: 50%;
+    background: radial-gradient(circle at 40% 35%, #fffde7, #ffb300 55%, #e65100);
+    box-shadow: 0 0 30px 10px rgba(255,179,0,.3), 0 0 60px 20px rgba(255,179,0,.12);
+    transition: opacity 1.5s;
+    animation: sun-pulse 4s ease-in-out infinite;
+  }
+  @keyframes sun-pulse { 0%,100%{box-shadow:0 0 30px 10px rgba(255,179,0,.3)} 50%{box-shadow:0 0 40px 18px rgba(255,179,0,.5)} }
+
+  /* CO2 labels */
+  .co2-label {
+    position: absolute;
+    font-size: .6rem; color: rgba(120,220,130,.7);
+    letter-spacing: .06em; pointer-events: none;
+    animation: co2-float 3.5s ease-in forwards;
+  }
+  @keyframes co2-float {
+    0%   { opacity:0; transform:translateY(0); }
+    20%  { opacity:1; }
+    80%  { opacity:.7; }
+    100% { opacity:0; transform:translateY(-80px); }
+  }
+
+  /* AR button area */
+  .ar-section {
+    padding: 14px 16px;
+    background: rgba(0,0,0,.3);
+    border-bottom: 1px solid rgba(76,175,80,.1);
+  }
+  .ar-row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+
+  /* HTTPS host instructions */
+  .host-box {
+    background: rgba(255,179,0,.07);
+    border: 1px solid rgba(255,179,0,.25);
+    border-radius: 12px; padding: 12px 14px;
+    font-size: .72rem; color: rgba(255,255,255,.65);
+    line-height: 1.7; margin-bottom: 10px;
+  }
+  .host-box strong { color: #ffcc02; }
+  .host-box a { color: #66bb6a; }
+  .host-box .steps { padding-left: 14px; margin-top: 4px; }
+  .host-box .steps li { margin-bottom: 2px; }
+
+  /* Water button */
+  #btn-water {
+    flex:1; padding: 14px; border-radius: 50px; border: none; cursor: pointer;
+    background: linear-gradient(135deg, #0277bd, #29b6f6);
+    color: #fff; font-size: .9rem; font-weight: 600; letter-spacing: .04em;
+    box-shadow: 0 4px 18px rgba(41,182,246,.35);
+    transition: all .2s;
+  }
+  #btn-water:active { transform: scale(.97); }
+  #btn-water:disabled { opacity: .35; }
+
+  #btn-reset {
+    padding: 14px 20px; border-radius: 50px; border: none; cursor: pointer;
+    background: rgba(255,255,255,.07);
+    border: 1px solid rgba(255,255,255,.15);
+    color: rgba(255,255,255,.6); font-size: .85rem;
+    transition: all .2s;
+  }
+  #btn-reset:hover { background:rgba(255,255,255,.13); color:#fff; }
+
+  /* Progress bar */
+  .progress-track {
+    height: 4px; background: rgba(255,255,255,.08); border-radius: 3px;
+    overflow: hidden; margin: 12px 0 0;
+  }
+  .progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #4caf50, #ffb300);
+    border-radius: 3px; width: 0%;
+    transition: width 1s ease-out;
+  }
+
+  /* Info panel */
+  .info-section { padding: 0 16px 20px; }
+
+  .info-card {
+    background: rgba(255,255,255,.04);
+    border: 1px solid rgba(76,175,80,.15);
+    border-radius: 16px; padding: 16px 18px;
+    transition: all .5s;
+  }
+  .info-stage  { font-size:.62rem; text-transform:uppercase; letter-spacing:.1em; color:#66bb6a; margin-bottom:4px; }
+  .info-title  { font-size:1.05rem; font-weight:700; color:#fff; margin-bottom:8px; }
+  .info-body   { font-size:.8rem; color:rgba(255,255,255,.6); line-height:1.7; }
+  .info-body strong { color:#a5d6a7; }
+
+  /* Photo equation */
+  .photo-eq {
+    display:none; margin-top:10px;
+    background:rgba(76,175,80,.08); border:1px solid rgba(76,175,80,.2);
+    border-radius:10px; padding:8px 12px;
+    font-size:.7rem; color:#81c784; letter-spacing:.04em;
+  }
+  .photo-eq.show { display:block; }
+
+  /* Hosting modal */
+  #host-modal {
+    display:none; position:fixed; inset:0; z-index:200;
+    background:rgba(0,0,0,.85); backdrop-filter:blur(8px);
+    align-items:center; justify-content:center; padding:20px;
+  }
+  #host-modal.open { display:flex; }
+  .modal-box {
+    background:#0f2010; border:1px solid rgba(76,175,80,.3);
+    border-radius:20px; padding:24px; max-width:380px; width:100%;
+  }
+  .modal-box h2 { color:#a5d6a7; font-size:1.1rem; margin-bottom:8px; }
+  .modal-box p  { font-size:.78rem; color:rgba(255,255,255,.55); line-height:1.7; margin-bottom:12px; }
+  .modal-step {
+    display:flex; align-items:flex-start; gap:10px; margin-bottom:10px;
+  }
+  .step-num {
+    min-width:24px; height:24px; border-radius:50%;
+    background:#2e7d32; color:#fff; font-size:.72rem;
+    display:flex; align-items:center; justify-content:center; font-weight:700;
+  }
+  .step-txt { font-size:.78rem; color:rgba(255,255,255,.65); line-height:1.6; }
+  .step-txt a { color:#66bb6a; }
+  .step-txt code {
+    background:rgba(255,255,255,.08); padding:1px 6px; border-radius:4px;
+    font-size:.75rem; color:#c8e6c9;
+  }
+  #close-modal {
+    width:100%; margin-top:14px; padding:12px; border-radius:50px; border:none;
+    background:rgba(255,255,255,.08); color:rgba(255,255,255,.7);
+    cursor:pointer; font-size:.85rem;
+  }
+
+  .launch-ar-btn {
+    flex:1; padding:14px; border-radius:50px; border:none; cursor:pointer;
+    background:linear-gradient(135deg,#1b5e20,#4caf50);
+    color:#fff; font-size:.9rem; font-weight:700; letter-spacing:.04em;
+    box-shadow:0 4px 18px rgba(76,175,80,.35);
+    transition:all .2s;
+    display:flex; align-items:center; justify-content:center; gap:8px;
+  }
+  .launch-ar-btn:active { transform:scale(.97); }
+
+  /* how-to badge */
+  .howto-btn {
+    padding:12px 16px; border-radius:50px; border:none; cursor:pointer;
+    background:rgba(255,179,0,.1); border:1px solid rgba(255,179,0,.3);
+    color:#ffcc02; font-size:.78rem; pointer-events:all;
+  }
+</style>
+</head>
+<body>
+
+<!-- Hosting instructions modal -->
+<div id="host-modal">
+  <div class="modal-box">
+    <h2>📡 How to Open in Real AR</h2>
+    <p>WebXR requires <strong style="color:#ffcc02">HTTPS</strong>. Open this file locally won't work — you need to host it. Here's the fastest free way:</p>
+
+    <div class="modal-step">
+      <div class="step-num">1</div>
+      <div class="step-txt">Go to <a href="https://netlify.com/drop" target="_blank">netlify.com/drop</a> on your computer</div>
+    </div>
+    <div class="modal-step">
+      <div class="step-num">2</div>
+      <div class="step-txt">Drag &amp; drop this <code>ar-plant-final.html</code> file onto the page</div>
+    </div>
+    <div class="modal-step">
+      <div class="step-num">3</div>
+      <div class="step-txt">You'll get a free HTTPS link like <code>random-name.netlify.app</code></div>
+    </div>
+    <div class="modal-step">
+      <div class="step-num">4</div>
+      <div class="step-txt">Open that link in <strong style="color:#fff">Chrome on your Android phone</strong> (ARCore installed ✓)</div>
+    </div>
+    <div class="modal-step">
+      <div class="step-num">5</div>
+      <div class="step-txt">Tap <strong style="color:#4caf50">🌿 Launch AR</strong> → camera opens → scan floor → tap to place plant!</div>
+    </div>
+
+    <button id="close-modal">Got it ✓</button>
+  </div>
+</div>
+
+<header>
+  <span style="font-size:1.4rem">🌱</span>
+  <span class="logo">Edu<span>Botanica</span></span>
+  <span class="ar-badge">AR</span>
+</header>
+
+<!-- Stage selector -->
+<div class="stage-bar" id="stage-bar">
+  <button class="stage-btn active" data-stage="0">🌱 Seed</button>
+  <button class="stage-btn"        data-stage="1">🌿 Sprout</button>
+  <button class="stage-btn"        data-stage="2">🍃 Seedling</button>
+  <button class="stage-btn"        data-stage="3">🌿 Young</button>
+  <button class="stage-btn"        data-stage="4">🌳 Mature</button>
+  <button class="stage-btn"        data-stage="5">🌻 Flower</button>
+</div>
+
+<!-- 3D Viewer -->
+<div class="viewer-wrap">
+  <div class="sun" id="sun" style="opacity:.4"></div>
+  <div class="particles" id="particles"></div>
+
+  <div id="plant-scene">
+    <div style="position:relative; display:flex; flex-direction:column; align-items:center;">
+
+      <!-- Flower -->
+      <div class="flower-wrap" id="flower">
+        <div class="petal" style="transform:rotate(0deg)   translateY(-14px)"></div>
+        <div class="petal" style="transform:rotate(45deg)  translateY(-14px)"></div>
+        <div class="petal" style="transform:rotate(90deg)  translateY(-14px)"></div>
+        <div class="petal" style="transform:rotate(135deg) translateY(-14px)"></div>
+        <div class="petal" style="transform:rotate(180deg) translateY(-14px)"></div>
+        <div class="petal" style="transform:rotate(225deg) translateY(-14px)"></div>
+        <div class="petal" style="transform:rotate(270deg) translateY(-14px)"></div>
+        <div class="petal" style="transform:rotate(315deg) translateY(-14px)"></div>
+        <div class="flower-center"></div>
+      </div>
+
+      <!-- Top leaf -->
+      <div class="top-leaf" id="top-leaf"></div>
+
+      <!-- Leaf pair 2 (upper big) -->
+      <div class="leaf-pair" id="leaves2" style="margin-bottom:-4px">
+        <div class="leaf l" id="l2l" style="width:0;height:0"></div>
+        <div class="leaf r" id="l2r" style="width:0;height:0"></div>
+      </div>
+
+      <!-- Stem top part -->
+      <div class="stem" id="stem-top" style="height:0"></div>
+
+      <!-- Leaf pair 1 (lower) -->
+      <div class="leaf-pair" id="leaves1" style="margin-bottom:-4px">
+        <div class="leaf l" id="l1l" style="width:0;height:0"></div>
+        <div class="leaf r" id="l1r" style="width:0;height:0"></div>
+      </div>
+
+      <!-- Stem bottom -->
+      <div class="stem" id="stem-bot" style="height:0"></div>
+
+      <!-- Seed -->
+      <div style="position:relative">
+        <div class="seed" id="seed"></div>
+        <div class="pot-soil"></div>
+        <div class="pot"></div>
+      </div>
+      <div class="ground-shadow"></div>
+    </div>
+  </div>
+</div>
+
+<!-- AR launch section -->
+<div class="ar-section">
+  <div class="host-box">
+    <strong>⚠️ To use REAL AR camera:</strong> This file needs to be hosted on HTTPS.
+    <ol class="steps">
+      <li>Upload to <a href="https://netlify.com/drop" target="_blank">netlify.com/drop</a> (free, 30 sec)</li>
+      <li>Open the HTTPS link in <strong>Chrome on Android</strong></li>
+      <li>Tap 🌿 Launch AR below</li>
+    </ol>
+  </div>
+  <div class="ar-row">
+    <button class="launch-ar-btn" id="btn-launch-ar">
+      📷 Launch AR Camera
+    </button>
+    <button class="howto-btn" id="btn-howto">❓</button>
+  </div>
+  <div class="progress-track"><div class="progress-fill" id="progress"></div></div>
+</div>
+
+<!-- Controls -->
+<div class="ar-section" style="border-bottom:none">
+  <div class="ar-row">
+    <button id="btn-water">💧 Water Plant</button>
+    <button id="btn-reset">↺</button>
+  </div>
+</div>
+
+<!-- Info card -->
+<div class="info-section" style="padding-top:14px">
+  <div class="info-card">
+    <div class="info-stage"  id="info-stage"></div>
+    <div class="info-title"  id="info-title"></div>
+    <div class="info-body"   id="info-body"></div>
+    <div class="photo-eq"    id="photo-eq">☀️ 6CO₂ + 6H₂O → C₆H₁₂O₆ + 6O₂</div>
+  </div>
+</div>
+
+<!-- ── WebXR AR overlay (injected at runtime) ── -->
+<div id="ar-overlay" style="display:none; position:fixed; inset:0; z-index:100; pointer-events:none;">
+  <div id="ar-scan-hint" style="
+    position:absolute; bottom:160px; left:50%; transform:translateX(-50%);
+    background:rgba(0,0,0,.65); backdrop-filter:blur(8px);
+    border:1px solid rgba(76,175,80,.4); border-radius:24px;
+    padding:10px 22px; color:#a5d6a7; font-size:.78rem;
+    letter-spacing:.06em; text-align:center; white-space:nowrap;
+    animation:fade-pulse 2s ease-in-out infinite;
+  ">📡 Scan flat surface — tap to place plant</div>
+
+  <div id="ar-stage-label" style="
+    display:none; position:absolute; top:16px; left:50%; transform:translateX(-50%);
+    background:rgba(0,0,0,.65); backdrop-filter:blur(8px);
+    border:1px solid rgba(76,175,80,.25); border-radius:20px;
+    padding:6px 18px; color:#a5d6a7; font-size:.72rem; white-space:nowrap;
+    pointer-events:none;
+  "></div>
+
+  <div id="ar-water-btn" style="
+    display:none; position:absolute; right:20px; bottom:110px;
+    width:66px; height:66px; border-radius:50%; border:none;
+    background:linear-gradient(135deg,#0277bd,#29b6f6);
+    color:#fff; font-size:1.6rem; cursor:pointer;
+    box-shadow:0 4px 20px rgba(41,182,246,.5);
+    align-items:center; justify-content:center;
+    pointer-events:all;
+  ">💧</div>
+
+  <div id="ar-info-btn" style="
+    display:none; position:absolute; left:20px; bottom:110px;
+    padding:10px 18px; border-radius:24px; border:none;
+    background:rgba(0,0,0,.65); backdrop-filter:blur(8px);
+    border:1px solid rgba(76,175,80,.35);
+    color:#a5d6a7; font-size:.78rem; cursor:pointer;
+    pointer-events:all; white-space:nowrap;
+  ">🌿 Info</div>
+
+  <div id="ar-exit-btn" style="
+    position:absolute; top:16px; right:16px;
+    padding:8px 16px; border-radius:20px; border:none;
+    background:rgba(255,255,255,.15); backdrop-filter:blur(6px);
+    color:#fff; font-size:.75rem; cursor:pointer;
+    pointer-events:all;
+  ">✕ Exit AR</div>
+
+  <!-- AR info popup -->
+  <div id="ar-info-popup" style="
+    display:none; position:absolute; bottom:0; left:0; right:0;
+    background:rgba(8,18,8,.9); backdrop-filter:blur(14px);
+    border-top:1px solid rgba(76,175,80,.2);
+    padding:18px 20px 32px; pointer-events:all;
+    border-radius:20px 20px 0 0;
+  ">
+    <div id="ar-popup-stage" style="font-size:.6rem;text-transform:uppercase;letter-spacing:.1em;color:#66bb6a;margin-bottom:4px;"></div>
+    <div id="ar-popup-title" style="font-size:1.1rem;font-weight:700;color:#fff;margin-bottom:8px;"></div>
+    <div id="ar-popup-body"  style="font-size:.8rem;color:rgba(255,255,255,.6);line-height:1.65;"></div>
+    <div id="ar-popup-eq" style="
+      display:none; margin-top:10px;
+      background:rgba(76,175,80,.08); border:1px solid rgba(76,175,80,.2);
+      border-radius:10px; padding:8px 12px;
+      font-size:.7rem; color:#81c784;
+    ">☀️ 6CO₂ + 6H₂O → C₆H₁₂O₆ + 6O₂</div>
+    <button onclick="document.getElementById('ar-info-popup').style.display='none'" style="
+      margin-top:14px; width:100%; padding:10px; border-radius:50px; border:none;
+      background:rgba(255,255,255,.08); color:rgba(255,255,255,.6); cursor:pointer; font-size:.85rem;
+    ">Close</button>
+  </div>
+</div>
+
+<style>
+@keyframes fade-pulse { 0%,100%{opacity:.5} 50%{opacity:1} }
+</style>
+
+<!-- Three.js -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+<script>
+// ══════════════════════════════════════
+// STAGE DATA
+// ══════════════════════════════════════
+const STAGES = [
+  {
+    name:'Seed', emoji:'🌱',
+    stemBot:0, stemTop:0,
+    l1w:0,  l1h:0,  l2w:0,  l2h:0, topLeaf:false, flower:false,
+    sunOp:.3, photo:false,
+    stage:'Stage 1 of 6 — Germination',
+    title:'Seed Planted',
+    body:'The seed absorbs water and <strong>enzymes activate</strong>. The radicle (first root) pushes into the soil, anchoring the plant. Stored energy in the cotyledons fuels everything before any sunlight.'
+  },
+  {
+    name:'Sprouting', emoji:'🌿',
+    stemBot:22, stemTop:0,
+    l1w:0,  l1h:0,  l2w:0, l2h:0, topLeaf:false, flower:false,
+    sunOp:.45, photo:false,
+    stage:'Stage 2 of 6 — Emergence',
+    title:'First Shoot',
+    body:'The <strong>hypocotyl</strong> bends and pushes upward, breaking through the soil. The shoot hook straightens when it senses light. Still running on seed reserves — no photosynthesis yet.'
+  },
+  {
+    name:'Seedling', emoji:'🍃',
+    stemBot:32, stemTop:18,
+    l1w:22, l1h:28, l2w:0,  l2h:0,  topLeaf:true,  flower:false,
+    sunOp:.65, photo:true,
+    stage:'Stage 3 of 6 — Seedling',
+    title:'Photosynthesis Begins',
+    body:'First true leaves unfurl. <strong>Chloroplasts</strong> fill with chlorophyll — the green pigment that captures sunlight. The plant now makes its own food: <strong>6CO₂ + 6H₂O → glucose + oxygen</strong>.'
+  },
+  {
+    name:'Young Plant', emoji:'🌿',
+    stemBot:48, stemTop:32,
+    l1w:30, l1h:38, l2w:22, l2h:28, topLeaf:true,  flower:false,
+    sunOp:.8, photo:true,
+    stage:'Stage 4 of 6 — Vegetative Growth',
+    title:'Vascular System Active',
+    body:'<strong>Xylem</strong> carries water & minerals upward. <strong>Phloem</strong> transports glucose downward to roots and growing tips. More leaf surface = more photosynthesis = faster growth.'
+  },
+  {
+    name:'Mature Plant', emoji:'🌳',
+    stemBot:65, stemTop:50,
+    l1w:38, l1h:50, l2w:30, l2h:40, topLeaf:true,  flower:false,
+    sunOp:.95, photo:true,
+    stage:'Stage 5 of 6 — Maturity',
+    title:'Peak Photosynthetic Power',
+    body:'The plant has maximum leaf area and root depth. Glucose is stored as <strong>starch</strong> in roots and stems. Excess is used to build <strong>cellulose</strong> for the cell wall — giving the plant structure.'
+  },
+  {
+    name:'Flowering!', emoji:'🌻',
+    stemBot:72, stemTop:58,
+    l1w:40, l1h:52, l2w:34, l2h:44, topLeaf:true,  flower:true,
+    sunOp:1, photo:true,
+    stage:'Stage 6 of 6 — Reproduction',
+    title:'Flowering & Seed Production',
+    body:'<strong>Pollination</strong> transfers pollen between flowers. Fertilization forms seeds — the cycle restarts. Every petal, fruit and seed was built from CO₂ in the air + water from the soil + sunlight energy!'
+  }
+];
+
+// ══════════════════════════════════════
+// DOM REFS
+// ══════════════════════════════════════
+const stemBotEl  = document.getElementById('stem-bot');
+const stemTopEl  = document.getElementById('stem-top');
+const l1l = document.getElementById('l1l'), l1r = document.getElementById('l1r');
+const l2l = document.getElementById('l2l'), l2r = document.getElementById('l2r');
+const topLeaf  = document.getElementById('top-leaf');
+const flowerEl = document.getElementById('flower');
+const seedEl   = document.getElementById('seed');
+const sunEl    = document.getElementById('sun');
+const progress = document.getElementById('progress');
+const infoStage= document.getElementById('info-stage');
+const infoTitle= document.getElementById('info-title');
+const infoBody = document.getElementById('info-body');
+const photoEq  = document.getElementById('photo-eq');
+const stageBtns= document.querySelectorAll('.stage-btn');
+
+let currentStage = 0;
+
+// ══════════════════════════════════════
+// RENDER STAGE
+// ══════════════════════════════════════
+function renderStage(idx, animate=true){
+  const s = STAGES[idx];
+  currentStage = idx;
+
+  // Stem
+  stemBotEl.style.height = s.stemBot+'px';
+  stemTopEl.style.height = s.stemTop+'px';
+
+  // Leaves
+  function setLeaf(el, w, h){
+    el.style.width  = w+'px';
+    el.style.height = h+'px';
+    el.classList.toggle('shown', w>0);
+  }
+  setLeaf(l1l, s.l1w, s.l1h);
+  setLeaf(l1r, s.l1w, s.l1h);
+  setLeaf(l2l, s.l2w, s.l2h);
+  setLeaf(l2r, s.l2w, s.l2h);
+
+  topLeaf.style.width  = s.topLeaf ? '20px' : '0';
+  topLeaf.style.height = s.topLeaf ? '26px' : '0';
+  topLeaf.classList.toggle('shown', s.topLeaf);
+
+  seedEl.classList.toggle('shown', idx===0);
+  flowerEl.classList.toggle('shown', s.flower);
+
+  sunEl.style.opacity = s.sunOp;
+  photoEq.classList.toggle('show', s.photo);
+
+  // Progress
+  progress.style.width = ((idx / (STAGES.length-1))*100)+'%';
+
+  // Info card
+  infoStage.textContent = s.stage;
+  infoTitle.textContent = s.title;
+  infoBody.innerHTML    = s.body;
+
+  // Stage pills
+  stageBtns.forEach((b,i)=>{
+    b.classList.toggle('active', i===idx);
+    b.classList.toggle('done',   i<idx);
+  });
+
+  // Water btn
+  document.getElementById('btn-water').disabled = idx >= STAGES.length-1;
+
+  // Particles if photo
+  if(s.photo && animate) spawnParticles();
+}
+
+// ══════════════════════════════════════
+// PARTICLES
+// ══════════════════════════════════════
+function spawnParticles(){
+  const container = document.getElementById('particles');
+  const items = ['CO₂','H₂O','O₂','ATP','⚡','🌿'];
+  for(let i=0;i<6;i++){
+    setTimeout(()=>{
+      const p = document.createElement('div');
+      p.className='particle co2-label';
+      p.textContent = items[Math.floor(Math.random()*items.length)];
+      p.style.left  = (20+Math.random()*60)+'%';
+      p.style.bottom= (20+Math.random()*30)+'%';
+      p.style.animationDuration = (2.5+Math.random()*2)+'s';
+      container.appendChild(p);
+      setTimeout(()=>p.remove(), 5000);
+    }, i*220);
+  }
+  // water drops
+  for(let i=0;i<5;i++){
+    setTimeout(()=>{
+      const d=document.createElement('div');
+      d.className='particle';
+      d.style.cssText=`width:5px;height:7px;background:radial-gradient(circle,#b3e5fc,#29b6f6);
+        border-radius:50% 50% 50% 50%/40% 40% 60% 60%;
+        left:${40+Math.random()*20}%;top:${5+Math.random()*15}%;
+        animation-duration:1.2s;`;
+      document.getElementById('particles').appendChild(d);
+      setTimeout(()=>d.remove(),1300);
+    },i*120);
+  }
+}
+
+// ══════════════════════════════════════
+// CONTROLS
+// ══════════════════════════════════════
+document.getElementById('btn-water').onclick=()=>{
+  if(currentStage < STAGES.length-1){ renderStage(currentStage+1); }
+};
+document.getElementById('btn-reset').onclick=()=>{ renderStage(0); };
+stageBtns.forEach(b=>b.addEventListener('click',()=>renderStage(+b.dataset.stage)));
+document.getElementById('btn-howto').onclick=()=>document.getElementById('host-modal').classList.add('open');
+document.getElementById('close-modal').onclick=()=>document.getElementById('host-modal').classList.remove('open');
+
+// ══════════════════════════════════════
+// WebXR AR MODE
+// ══════════════════════════════════════
+let arSession=null, arStage=0, arPlanted=false;
+let arRenderer, arScene, arCamera, arPlant;
+
+document.getElementById('btn-launch-ar').onclick=launchAR;
+
+async function launchAR(){
+  if(!navigator.xr){ alert('WebXR not available.\nPlease host this file on HTTPS and open in Chrome on Android.'); return; }
+  const ok = await navigator.xr.isSessionSupported('immersive-ar').catch(()=>false);
+  if(!ok){ alert('AR not supported on this device/browser.\n\nMake sure:\n✓ Using Chrome on Android\n✓ ARCore (Google Play Services for AR) installed\n✓ File hosted on HTTPS (not opened as local file)\n\nTap ❓ for hosting instructions.'); return; }
+
+  const overlay = document.getElementById('ar-overlay');
+  overlay.style.display='block'; overlay.style.pointerEvents='none';
+
+  // Init Three.js
+  arRenderer = new THREE.WebGLRenderer({antialias:true,alpha:true});
+  arRenderer.setPixelRatio(window.devicePixelRatio);
+  arRenderer.setSize(window.innerWidth,window.innerHeight);
+  arRenderer.xr.enabled=true;
+  arRenderer.shadowMap.enabled=true;
+  arRenderer.domElement.style.cssText='position:fixed;inset:0;z-index:99;';
+  document.body.appendChild(arRenderer.domElement);
+
+  arScene  = new THREE.Scene();
+  arCamera = new THREE.PerspectiveCamera(70,window.innerWidth/window.innerHeight,.01,20);
+  arScene.add(new THREE.HemisphereLight(0xffffff,0x444444,1.5));
+  const dl=new THREE.DirectionalLight(0xfffde7,1);
+  dl.position.set(.5,1.2,.4); dl.castShadow=true; arScene.add(dl);
+
+  // Reticle
+  const rGeo = new THREE.RingGeometry(.05,.065,32).rotateX(-Math.PI/2);
+  const rMat = new THREE.MeshBasicMaterial({color:0x4caf50,side:THREE.DoubleSide,opacity:.85,transparent:true});
+  const reticle=new THREE.Mesh(rGeo,rMat);
+  reticle.matrixAutoUpdate=false; reticle.visible=false;
+  arScene.add(reticle);
+  const dotG=new THREE.CircleGeometry(.018,16).rotateX(-Math.PI/2);
+  const dotM=new THREE.MeshBasicMaterial({color:0xffffff,opacity:.7,transparent:true});
+  arScene.add(new THREE.Mesh(dotG,dotM)); // attach to reticle below
+
+  arStage=0; arPlanted=false;
+  const arPlantPos=new THREE.Vector3();
+
+  // Request session
+  arSession = await navigator.xr.requestSession('immersive-ar',{
+    requiredFeatures:['hit-test'],
+    optionalFeatures:['dom-overlay'],
+    domOverlay:{root:document.getElementById('ar-overlay')}
+  });
+  arRenderer.xr.setReferenceSpaceType('local');
+  await arRenderer.xr.setSession(arSession);
+
+  document.getElementById('ar-scan-hint').style.display='block';
+  document.getElementById('ar-exit-btn').style.pointerEvents='all';
+
+  const refSpace    = await arSession.requestReferenceSpace('local');
+  const viewerSpace = await arSession.requestReferenceSpace('viewer');
+  let hitSrc=null, hitRequested=false;
+
+  // Place on tap
+  arSession.addEventListener('selectstart',()=>{
+    if(!arPlanted && reticle.visible){
+      arPlanted=true;
+      arPlantPos.setFromMatrixPosition(reticle.matrix);
+      reticle.visible=false;
+      document.getElementById('ar-scan-hint').style.display='none';
+      document.getElementById('ar-stage-label').style.display='block';
+      document.getElementById('ar-water-btn').style.display='flex';
+      document.getElementById('ar-info-btn').style.display='block';
+      arPlant=buildARPlant(0);
+      arPlant.position.copy(arPlantPos);
+      arScene.add(arPlant);
+      updateARUI(0);
+      showARInfo(0);
+    } else if(arPlanted){
+      showARInfo(arStage);
+    }
+  });
+
+  // Water
+  document.getElementById('ar-water-btn').onclick=()=>{
+    if(arStage>=STAGES.length-1) return;
+    arStage++;
+    arScene.remove(arPlant);
+    arPlant=buildARPlant(arStage);
+    arPlant.position.copy(arPlantPos);
+    arScene.add(arPlant);
+    updateARUI(arStage);
+    showARInfo(arStage);
+  };
+  document.getElementById('ar-info-btn').onclick=()=>showARInfo(arStage);
+
+  // Exit
+  document.getElementById('ar-exit-btn').onclick=()=>{
+    arSession.end();
+    cleanup();
+  };
+  arSession.addEventListener('end',cleanup);
+
+  function cleanup(){
+    arRenderer.domElement.remove();
+    overlay.style.display='none';
+    arSession=null;
+    ['ar-water-btn','ar-info-btn'].forEach(id=>{
+      document.getElementById(id).style.display='none';
+    });
+  }
+
+  arRenderer.setAnimationLoop((t,frame)=>{
+    if(frame){
+      if(!hitRequested){
+        arSession.requestHitTestSource({space:viewerSpace}).then(s=>{hitSrc=s;});
+        hitRequested=true;
+      }
+      if(hitSrc && !arPlanted){
+        const results=frame.getHitTestResults(hitSrc);
+        if(results.length){
+          const pose=results[0].getPose(refSpace);
+          reticle.visible=true;
+          reticle.matrix.fromArray(pose.transform.matrix);
+        } else reticle.visible=false;
+      }
+    }
+    arRenderer.render(arScene,arCamera);
+  });
+}
+
+function updateARUI(idx){
+  const s=STAGES[idx];
+  document.getElementById('ar-stage-label').textContent=s.emoji+' '+s.name+' ('+(idx+1)+'/'+STAGES.length+')';
+  const wb=document.getElementById('ar-water-btn');
+  wb.style.opacity=idx>=STAGES.length-1?'.35':'1';
+}
+
+function showARInfo(idx){
+  const s=STAGES[idx];
+  document.getElementById('ar-popup-stage').textContent=s.stage;
+  document.getElementById('ar-popup-title').textContent=s.title;
+  document.getElementById('ar-popup-body').innerHTML=s.body;
+  document.getElementById('ar-popup-eq').style.display=s.photo?'block':'none';
+  document.getElementById('ar-info-popup').style.display='block';
+}
+
+// ── Build 3D plant for AR (Three.js) ──
+function buildARPlant(stageIdx){
+  const group=new THREE.Group();
+  const s=STAGES[stageIdx];
+  const sc=.001; // scale: 1px ≈ 1mm
+
+  // Pot
+  const potG=new THREE.CylinderGeometry(.04,.05,.055,16);
+  const potM=new THREE.MeshStandardMaterial({color:0x8d5524,roughness:.8});
+  const pot=new THREE.Mesh(potG,potM);
+  pot.position.y=.028; pot.castShadow=true;
+  group.add(pot);
+  // Rim
+  const rimG=new THREE.TorusGeometry(.042,.007,8,24);
+  const rimM=new THREE.MeshStandardMaterial({color:0xa0522d});
+  const rim=new THREE.Mesh(rimG,rimM);
+  rim.rotation.x=Math.PI/2; rim.position.y=.057;
+  group.add(rim);
+  // Soil
+  const soilG=new THREE.CylinderGeometry(.036,.036,.004,16);
+  const soilM=new THREE.MeshStandardMaterial({color:0x3b2a1a,roughness:1});
+  const soil=new THREE.Mesh(soilG,soilM);
+  soil.position.y=.058; group.add(soil);
+
+  const base=.06;
+  const stemH=(s.stemBot+s.stemTop)*.001;
+  if(stemH>0){
+    const sG=new THREE.CylinderGeometry(.005,.008,stemH,8);
+    const sM=new THREE.MeshStandardMaterial({color:0x388e3c,roughness:.5});
+    const stem=new THREE.Mesh(sG,sM);
+    stem.position.y=base+stemH/2; stem.castShadow=true;
+    group.add(stem);
+  }
+
+  const stemTop=base+stemH;
+  const leafColors=[0x4caf50,0x66bb6a,0xa5d6a7,0x2e7d32];
+
+  for(let i=0;i<s.l1w/10;i++){
+    const angle=(i/Math.max(s.l1w/10,1))*Math.PI*2;
+    const h=s.stemBot*.0007;
+    const lG=new THREE.SphereGeometry(s.l1w*.0012,6,5);
+    lG.scale(1,.3,1.7);
+    const lM=new THREE.MeshStandardMaterial({color:leafColors[i%4],side:THREE.DoubleSide,roughness:.6});
+    const leaf=new THREE.Mesh(lG,lM);
+    leaf.position.set(Math.cos(angle)*s.l1w*.0014, base+h, Math.sin(angle)*s.l1w*.0014);
+    leaf.rotation.z=angle; leaf.castShadow=true;
+    group.add(leaf);
+  }
+
+  if(s.topLeaf){
+    const tG=new THREE.SphereGeometry(.018,6,5); tG.scale(1,.3,1.5);
+    const tM=new THREE.MeshStandardMaterial({color:0x81c784,roughness:.5});
+    const top=new THREE.Mesh(tG,tM);
+    top.position.y=stemTop+.015;
+    group.add(top);
+  }
+
+  if(stageIdx===0){
+    const sdG=new THREE.SphereGeometry(.01,8,8);
+    const sdM=new THREE.MeshStandardMaterial({color:0x6d4c41});
+    const sd=new THREE.Mesh(sdG,sdM);
+    sd.position.y=.065; group.add(sd);
+  }
+
+  if(s.flower){
+    const angles=[0,45,90,135,180,225,270,315];
+    angles.forEach(a=>{
+      const pG=new THREE.SphereGeometry(.02,6,5); pG.scale(1,.25,1.6);
+      const pM=new THREE.MeshStandardMaterial({color:0xffb300});
+      const p=new THREE.Mesh(pG,pM);
+      const r=a*Math.PI/180;
+      p.position.set(Math.cos(r)*.038, stemTop+.005, Math.sin(r)*.038);
+      p.rotation.y=r; group.add(p);
+    });
+    const cG=new THREE.SphereGeometry(.018,8,8);
+    const cM=new THREE.MeshStandardMaterial({color:0x5d4037,emissive:0x3e2723,emissiveIntensity:.4});
+    const c=new THREE.Mesh(cG,cM);
+    c.position.y=stemTop+.018; group.add(c);
+  }
+
+  return group;
+}
+
+// ══════════════════════════════════════
+// INIT
+// ══════════════════════════════════════
+renderStage(0, false);
+
+// Check AR support
+window.addEventListener('load',async()=>{
+  if(!navigator.xr){
+    document.getElementById('btn-launch-ar').textContent='📡 Host on HTTPS for AR';
+    return;
+  }
+  const ok=await navigator.xr.isSessionSupported('immersive-ar').catch(()=>false);
+  if(!ok){
+    document.getElementById('btn-launch-ar').textContent='📡 Host on HTTPS for AR';
+  } else {
+    document.getElementById('btn-launch-ar').textContent='📷 Launch AR Camera';
+  }
+});
+</script>
+</body>
+</html>
